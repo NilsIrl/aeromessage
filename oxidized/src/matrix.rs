@@ -1,20 +1,17 @@
 //! Matrix.org client integration.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use matrix_sdk::{
     config::SyncSettings,
     ruma::{
-        api::client::filter::{FilterDefinition, RoomEventFilter, RoomFilter},
-        events::room::message::{MessageType, RoomMessageEventContent, SyncRoomMessageEvent},
-        OwnedRoomId, OwnedUserId, RoomId,
+        events::room::message::{MessageType, RoomMessageEventContent},
+        OwnedRoomId, OwnedUserId,
     },
-    Client, Room, RoomState,
+    Client, Room,
 };
 use thiserror::Error;
-use tokio::sync::RwLock;
 
 use crate::models::{Conversation, Message, Platform};
 
@@ -31,7 +28,7 @@ pub enum MatrixError {
     #[error("Room not found: {0}")]
     RoomNotFound(String),
     #[error("ID parse error: {0}")]
-    IdParse(#[from] ruma::IdParseError),
+    IdParse(#[from] matrix_sdk::ruma::IdParseError),
 }
 
 /// Matrix client wrapper for Aeromessage.
@@ -129,20 +126,8 @@ impl MatrixClient {
     pub async fn sync(&self) -> Result<(), MatrixError> {
         let client = self.client.as_ref().ok_or(MatrixError::NotLoggedIn)?;
 
-        // Do a quick sync with limited timeline
-        let filter = FilterDefinition {
-            room: Some(RoomFilter {
-                timeline: Some(RoomEventFilter {
-                    limit: Some(20u32.into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-
+        // Do a quick sync with default settings
         let settings = SyncSettings::default()
-            .filter(filter.into())
             .timeout(std::time::Duration::from_secs(10));
 
         client.sync_once(settings).await?;
@@ -255,12 +240,10 @@ impl MatrixClient {
                                 _ => "[Message]".to_string(),
                             };
 
-                            let date = DateTime::from_timestamp_millis(
-                                original.origin_server_ts.as_secs().try_into().unwrap_or(0)
-                                    * 1000
-                                    + (original.origin_server_ts.as_secs() % 1000) as i64,
-                            )
-                            .unwrap_or_else(Utc::now);
+                            // Convert MilliSecondsSinceUnixEpoch to DateTime
+                            let ts_millis: i64 = original.origin_server_ts.0.into();
+                            let date = DateTime::from_timestamp_millis(ts_millis)
+                                .unwrap_or_else(Utc::now);
 
                             messages.push(Message {
                                 rowid: event_id_to_i64(&original.event_id.to_string()),
@@ -305,8 +288,15 @@ impl MatrixClient {
             .get_room(&room_id)
             .ok_or_else(|| MatrixError::RoomNotFound(room_id.to_string()))?;
 
-        // Mark room as read by sending a read receipt for the latest event
-        room.mark_as_read().await?;
+        // Send a read receipt for the latest event to mark the room as read
+        // In matrix-sdk 0.7, we use send_single_receipt or read_marker
+        if let Ok(Some(event_id)) = room.latest_event().map(|e| e.map(|ev| ev.event_id().to_owned())) {
+            room.send_single_receipt(
+                matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType::Read,
+                matrix_sdk::ruma::receipt::ReceiptThread::Unthreaded,
+                event_id,
+            ).await.ok();
+        }
 
         Ok(())
     }
