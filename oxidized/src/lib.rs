@@ -1,16 +1,18 @@
-//! Aeromessage - Batch-reply to iMessages
+//! Aeromessage - Batch-reply to iMessages and Matrix
 //!
-//! Core library for reading iMessage database and sending messages.
+//! Core library for reading iMessage database, Matrix rooms, and sending messages.
 
 mod db;
 mod models;
 mod contacts;
 mod send;
+pub mod matrix;
 
 pub use db::{Database, mark_as_read};
-pub use models::{Conversation, Message, Attachment, Reaction};
+pub use models::{Conversation, Message, Attachment, Reaction, Platform};
 pub use contacts::ContactResolver;
 pub use send::send_message;
+pub use matrix::MatrixClient;
 
 /// Apple epoch: January 1, 2001 00:00:00 UTC
 pub const APPLE_EPOCH_OFFSET: i64 = 978307200;

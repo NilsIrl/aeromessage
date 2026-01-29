@@ -1,7 +1,34 @@
-//! Data models for iMessage conversations.
+//! Data models for messaging conversations.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+/// Messaging platform identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    #[default]
+    IMessage,
+    Matrix,
+}
+
+impl Platform {
+    /// Get a display name for this platform.
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Platform::IMessage => "iMessage",
+            Platform::Matrix => "Matrix",
+        }
+    }
+
+    /// Get a URL scheme for opening conversations.
+    pub fn url_scheme(&self) -> &'static str {
+        match self {
+            Platform::IMessage => "imessage",
+            Platform::Matrix => "matrix",
+        }
+    }
+}
 
 /// Reaction emoji mappings by associated_message_type.
 pub const REACTION_EMOJI: &[(i32, &str)] = &[
@@ -106,6 +133,9 @@ pub struct Conversation {
     pub participants: Vec<String>,
     /// Resolved name (from contacts or people.tsv)
     pub resolved_name: Option<String>,
+    /// The messaging platform (iMessage, Matrix, etc.)
+    #[serde(default)]
+    pub platform: Platform,
 }
 
 impl Conversation {
@@ -127,12 +157,20 @@ impl Conversation {
         &self.chat_identifier
     }
 
-    /// Get URL to open this conversation in Messages.app.
+    /// Get URL to open this conversation in the appropriate app.
     pub fn messages_url(&self) -> String {
-        if self.is_group() {
-            format!("imessage://?groupID={}", self.chat_identifier)
-        } else {
-            format!("imessage://{}", self.chat_identifier)
+        match self.platform {
+            Platform::IMessage => {
+                if self.is_group() {
+                    format!("imessage://?groupID={}", self.chat_identifier)
+                } else {
+                    format!("imessage://{}", self.chat_identifier)
+                }
+            }
+            Platform::Matrix => {
+                // Matrix room links use matrix.to or element links
+                format!("https://matrix.to/#/{}", self.chat_identifier)
+            }
         }
     }
 }
@@ -209,6 +247,7 @@ mod tests {
             messages: vec![],
             participants: vec![],
             resolved_name: None,
+            platform: Platform::IMessage,
         };
         assert!(group.is_group());
 
@@ -232,6 +271,7 @@ mod tests {
             messages: vec![],
             participants: vec![],
             resolved_name: Some("John Doe".into()),
+            platform: Platform::IMessage,
         };
         assert_eq!(conv.name(), "Group Chat");
 
@@ -263,15 +303,24 @@ mod tests {
             messages: vec![],
             participants: vec![],
             resolved_name: None,
+            platform: Platform::IMessage,
         };
         assert_eq!(direct.messages_url(), "imessage://+15551234567");
 
         let group = Conversation {
             style: 43,
             chat_identifier: "chat123456".into(),
-            ..direct
+            ..direct.clone()
         };
         assert_eq!(group.messages_url(), "imessage://?groupID=chat123456");
+
+        // Matrix room
+        let matrix_room = Conversation {
+            chat_identifier: "!abc123:matrix.org".into(),
+            platform: Platform::Matrix,
+            ..direct
+        };
+        assert_eq!(matrix_room.messages_url(), "https://matrix.to/#/!abc123:matrix.org");
     }
 
     #[test]
@@ -341,9 +390,22 @@ mod tests {
             messages: vec![],
             participants: vec![],
             resolved_name: Some("John".into()),
+            platform: Platform::IMessage,
         };
         // Should skip empty display_name and use resolved_name
         assert_eq!(conv.name(), "John");
+    }
+
+    #[test]
+    fn test_platform_display_name() {
+        assert_eq!(Platform::IMessage.display_name(), "iMessage");
+        assert_eq!(Platform::Matrix.display_name(), "Matrix");
+    }
+
+    #[test]
+    fn test_platform_default() {
+        let platform = Platform::default();
+        assert_eq!(platform, Platform::IMessage);
     }
 
     #[test]

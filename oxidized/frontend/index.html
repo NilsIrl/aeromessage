@@ -25,9 +25,10 @@
         const { invoke } = window.__TAURI__.core;
 
         let conversations = [];
-        let appState = { drafts: {}, committed: {}, later: [], ignored: [] };
+        let appState = { drafts: {}, committed: {}, later: [], ignored: [], matrix_logged_in: false, matrix_user_id: null };
         let appVersion = 'v0.1.0';
         let privacyMode = false;
+        let showMatrixLogin = false;
         
         // Load version from file
         fetch('version.txt')
@@ -149,6 +150,20 @@
                             <button class="btn btn-secondary" onclick="refresh()">↻</button>
                         </div>
 
+                        <div class="matrix-section">
+                            ${appState.matrix_logged_in ? `
+                                <div class="matrix-status logged-in">
+                                    <span class="matrix-icon">◼</span>
+                                    <span class="matrix-user">${appState.matrix_user_id || 'Matrix'}</span>
+                                    <button class="btn-matrix-logout" onclick="matrixLogout()">Logout</button>
+                                </div>
+                            ` : `
+                                <button class="btn-matrix-login" onclick="showMatrixLoginModal()">
+                                    <span class="matrix-icon">◼</span> Connect Matrix
+                                </button>
+                            `}
+                        </div>
+
                         <div class="keyboard-hints">
                             <div><kbd>Tab</kbd> Next</div>
                             <div><kbd>Enter</kbd> Commit</div>
@@ -222,19 +237,24 @@
             const state = appState.committed[conv.chat_id] ? 'committed' : (appState.drafts[conv.chat_id] ? 'draft' : '');
             const text = appState.committed[conv.chat_id] || appState.drafts[conv.chat_id] || '';
             const name = conv.display_name || conv.resolved_name || conv.chat_identifier;
+            const isMatrix = conv.platform === 'matrix';
+            const openUrl = isMatrix
+                ? `https://matrix.to/#/${conv.chat_identifier}`
+                : (conv.style === 43 ? `imessage://?groupID=${conv.chat_identifier}` : `imessage://${conv.chat_identifier}`);
 
             if (isIgnored) {
                 // Collapsed view for ignored conversations
                 return `
-                    <div class="conversation ignored" id="conv-${conv.chat_id}">
+                    <div class="conversation ignored ${isMatrix ? 'matrix' : ''}" id="conv-${conv.chat_id}">
                         <div class="conversation-collapsed">
                             <div class="conversation-title">
+                                ${isMatrix ? '<span class="platform-badge matrix">◼</span>' : ''}
                                 <span class="conversation-name">${escapeHtml(name)}</span>
                                 ${conv.style === 43 ? '<span class="group-badge">Group</span>' : ''}
                                 <span class="unread-badge">${conv.unread_count}</span>
                             </div>
                             <div class="conversation-actions">
-                                <a class="btn-open" href="${conv.style === 43 ? `imessage://?groupID=${conv.chat_identifier}` : `imessage://${conv.chat_identifier}`}">Open ↗</a>
+                                <a class="btn-open" href="${openUrl}" onclick="openExternal(event, '${openUrl}')">Open ↗</a>
                                 <button class="btn-read" onclick="markRead('${conv.chat_identifier}', ${conv.chat_id})">Read</button>
                                 <button class="btn-later" onclick="toggleLater(${conv.chat_id}, '${conv.chat_identifier}')">Later</button>
                                 <button class="btn-ignore active" onclick="toggleIgnore('${conv.chat_identifier}', ${conv.chat_id})">Ignore</button>
@@ -245,15 +265,16 @@
             }
 
             return `
-                <div class="conversation ${isLater ? 'later' : ''}" id="conv-${conv.chat_id}">
+                <div class="conversation ${isLater ? 'later' : ''} ${isMatrix ? 'matrix' : ''}" id="conv-${conv.chat_id}">
                     <div class="conversation-header">
                         <div class="conversation-title">
+                            ${isMatrix ? '<span class="platform-badge matrix">◼</span>' : ''}
                             <span class="conversation-name">${escapeHtml(name)}</span>
                             ${conv.style === 43 ? '<span class="group-badge">Group</span>' : ''}
                         </div>
                         <div class="conversation-meta">
                             <span class="unread-badge">${conv.unread_count}</span>
-                            <a class="btn-open" href="${conv.style === 43 ? `imessage://?groupID=${conv.chat_identifier}` : `imessage://${conv.chat_identifier}`}">Open ↗</a>
+                            <a class="btn-open" href="${openUrl}" onclick="openExternal(event, '${openUrl}')">Open ↗</a>
                         </div>
                     </div>
 
@@ -543,7 +564,7 @@
 
         async function markRead(chatIdentifier, chatId) {
             try {
-                await invoke('mark_read', { chatIdentifier });
+                await invoke('mark_read', { chatIdentifier, chatId });
                 // Remove from local state
                 delete appState.drafts[chatId];
                 delete appState.committed[chatId];
@@ -611,6 +632,82 @@
                     layoutMasonry();
                 });
             });
+        }
+
+        // Matrix login modal
+        function showMatrixLoginModal() {
+            const modal = document.createElement('div');
+            modal.className = 'modal-overlay';
+            modal.id = 'matrix-modal';
+            modal.innerHTML = `
+                <div class="modal">
+                    <h2>Connect to Matrix</h2>
+                    <p class="modal-subtitle">Login to your Matrix homeserver to see and reply to Matrix messages.</p>
+                    <form onsubmit="handleMatrixLogin(event)">
+                        <div class="form-group">
+                            <label for="matrix-homeserver">Homeserver</label>
+                            <input type="text" id="matrix-homeserver" placeholder="matrix.org" value="matrix.org" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="matrix-username">Username</label>
+                            <input type="text" id="matrix-username" placeholder="@user:matrix.org" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="matrix-password">Password</label>
+                            <input type="password" id="matrix-password" placeholder="Password" required>
+                        </div>
+                        <div class="form-error" id="matrix-error" style="display: none;"></div>
+                        <div class="form-actions">
+                            <button type="button" class="btn btn-secondary" onclick="closeMatrixModal()">Cancel</button>
+                            <button type="submit" class="btn btn-primary" id="matrix-submit">Login</button>
+                        </div>
+                    </form>
+                </div>
+            `;
+            document.body.appendChild(modal);
+            document.getElementById('matrix-username').focus();
+        }
+
+        function closeMatrixModal() {
+            const modal = document.getElementById('matrix-modal');
+            if (modal) modal.remove();
+        }
+
+        async function handleMatrixLogin(event) {
+            event.preventDefault();
+            const homeserver = document.getElementById('matrix-homeserver').value.trim();
+            const username = document.getElementById('matrix-username').value.trim();
+            const password = document.getElementById('matrix-password').value;
+            const submitBtn = document.getElementById('matrix-submit');
+            const errorDiv = document.getElementById('matrix-error');
+
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Logging in...';
+            errorDiv.style.display = 'none';
+
+            try {
+                const userId = await invoke('matrix_login', { homeserver, username, password });
+                appState.matrix_logged_in = true;
+                appState.matrix_user_id = userId;
+                closeMatrixModal();
+                await refresh();
+            } catch (e) {
+                errorDiv.textContent = e.toString();
+                errorDiv.style.display = 'block';
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'Login';
+            }
+        }
+
+        async function matrixLogout() {
+            try {
+                await invoke('matrix_logout');
+                appState.matrix_logged_in = false;
+                appState.matrix_user_id = null;
+                await refresh();
+            } catch (e) {
+                console.error('Matrix logout failed:', e);
+            }
         }
 
         init();

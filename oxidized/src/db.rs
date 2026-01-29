@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use rusqlite::{Connection, OpenFlags};
 use thiserror::Error;
 
-use crate::models::{Conversation, Message, Attachment, Reaction, reaction_emoji};
+use crate::models::{Conversation, Message, Attachment, Reaction, reaction_emoji, Platform};
 use crate::apple_to_unix;
 use chrono::{DateTime, Utc};
 
@@ -90,6 +90,7 @@ impl Database {
                 messages: Vec::new(),
                 participants: Vec::new(),
                 resolved_name: None,
+                platform: Platform::IMessage,
             })
         })?;
 
